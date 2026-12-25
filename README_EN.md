@@ -26,6 +26,36 @@ This repository is a personal fork of [waw666waw666/RegisterHub](https://github.
 
 Detailed flows, credential semantics and caveats: [docs/SITE_ADAPTERS.md](docs/SITE_ADAPTERS.md). Batch scheduling: [docs/BATCH_SCHEDULER.md](docs/BATCH_SCHEDULER.md).
 
+## Mailbox and proxy pools (personal setup)
+
+The maintainer of this fork runs a **purchased mailbox pool + local Clash Verge split routing**. Neither external service is part of this repository or its upstream, and neither is a sponsorship claim; verify their pricing, terms and stability yourself.
+
+### Mailbox pool: purchased from meiemail.top
+
+- Source: [meiemail.top](https://www.meiemail.top/). After purchase, import the mailbox data into the built-in pool: run `python main.py --web --open`, open **Mailbox → Built-in mailbox pool**, preview the import and run liveness checks.
+- Accepts mixed paste with auto-detection as well as explicit formats: Outlook four-part `email----password----client_id----refresh_token` (also reversed and three-part without password), generic IMAP `email----app-password----imap.host[:993]`, and iCloud relay link `email----https://…`.
+- Set `mail.provider="builtin"` in `config.json`. During a batch, each account leases one mailbox from the pool, preferring `valid` entries with low use counts. Failed runs release the lease; successful accounts are written to the ledger. The same mailbox is not reused on the same site (`accounts_meta.by_site`) but may be reused on another site.
+- The pool lives in `results/builtin_mail.db` (local SQLite + encryption). It can contain real credentials, is git-ignored, and **must not be committed**.
+
+### Proxy pool: local Clash Verge split routing, subscription from tagss.pro
+
+- Subscription source: [tagss.pro](https://tagss.pro/). Import it into Clash Verge on this machine and enable split routing. This fork stores no subscription URL, node password or subscription account.
+- **One port is not multiple exits.** Clash Verge's mixed port (commonly `127.0.0.1:7897`) is one shared endpoint; switching its node still leaves just one pool entry. For real rotation, create a **separate local HTTP listener per node** in the Clash Verge config (`type: http`, `listen: 127.0.0.1`, distinct port, `proxy: <node name>`). This setup used 42 listeners (ports 17891–17932), then imported `http://127.0.0.1:<port>` entries into the proxy pool and health-checked them.
+
+  ```yaml
+  listeners:
+    - name: registerhub-01
+      type: http
+      listen: 127.0.0.1
+      port: 17891
+      proxy: "<replace with a Clash node name>"
+  ```
+
+  Copy the block for other nodes with distinct `port` and `proxy` values, reload Clash, and confirm the ports listen. On this machine 42 entries were imported and 38 passed liveness probing; failures were marked unavailable.
+- Set `browser.proxy_mode="builtin"` in `config.json`. Each batch attempt chooses a proxy by least-recently-used and puts a failed entry into cooldown. If nothing is available the batch enters `proxy_wait` instead of silently going direct.
+- Do not enable both the shared `7897` listener and a per-node listener that points to the same node; they may share the same exit. Disable the old shared entry in the pool. After Clash Verge exits or reloads its config, local listeners may stop listening — check the ports and nodes before reuse, and re-import/probe if needed.
+- Pool data lives in `results/builtin_proxies.db`; retry, cooldown and resume semantics are in [docs/BATCH_SCHEDULER.md](docs/BATCH_SCHEDULER.md).
+
 ## Quick start
 
 ```bash
@@ -37,7 +67,7 @@ python main.py --run echopai --count 1        # one account, end-to-end
 python main.py --run tensor_art --count N     # serial batch
 ```
 
-Before using a live site: create `config.json` from `config.example.json`; set `mail.provider=builtin`, `browser.proxy_mode=builtin` and `batch.enabled=true`; fill the built-in mailbox and proxy pools and check them. The runner is single-threaded by default.
+Before using a live site: create `config.json` from `config.example.json`; set `mail.provider=builtin`, `browser.proxy_mode=builtin` and `batch.enabled=true`; prepare and health-check both pools as described above. The runner is single-threaded by default.
 
 ## Safety and local data
 
