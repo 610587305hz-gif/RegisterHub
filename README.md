@@ -26,6 +26,8 @@
   <a href="#开发者社区与交流">开发者社群</a>
 </p>
 
+> **Fork / 来源说明**：本工作副本基于 [waw666waw666/RegisterHub](https://github.com/waw666waw666/RegisterHub) 的 `393435d` 继续开发。来源与后续提交见 [FORK_NOTES.md](FORK_NOTES.md)，站点适配器说明见 [docs/SITE_ADAPTERS.md](docs/SITE_ADAPTERS.md)。
+
 <p align="center">
   <a href="https://waw666waw666.github.io/registerhub-demo/">
     <img src="docs/screenshots/01-dashboard.png" alt="RegisterHub Studio 仪表盘总览" width="100%">
@@ -60,7 +62,7 @@
   - 底层由跨进程原子写的永久小时账本（`results/llm_usage_hourly.json`）驱动，并支持按游标自动增量回填历史 `llm_calls.jsonl`，重启或日志滚动均不丢账；仪表盘同步呈现「近 7 日 LLM Token 消耗」KPI 卡片。
 - **真能自主跑通新站的内置流式 AI Agent**：
   - 支持 **OpenAI Chat / OpenAI Responses / Anthropic Messages / Google Gemini 原生 REST** 四协议真 SSE 流式输出与**端到端多模态识图**（Gemini 原生仅走 `x-goog-api-key` 请求头鉴权、支持 `thoughtSignature` 往返与 `/v1beta/models` 探测；主对话与 `/btw` 旁路均支持粘贴/拖拽/选图及纯图直发，纯文本模型 400/415/422 自动降级提醒），内置 **Prompt Cache 前缀锁**、**按厂商原生能力自适应的思考强度条与渠道一键实测**（GPT-5 / Claude / Gemini / DeepSeek / Qwen / GLM）、实时 `缓存命中率 / 首字延迟 TTFT / 吞吐 tok/s` 遥测与 85% 自动上下文压缩；
-  - 内置 **29 项实战工具** 与 **单轮工具 DAG 只读并发引擎**（安全只读白名单工具 4 路并发加速、写/执行/跑适配器/人工审批严格串行且按原下标顺序回填 `messages`），含只读 `view_image` 看图工具、URL 协议探测（支持 `export_har=True` 通过标准 **HAR 1.2 录制器** 落盘 `captures/<id>/network.har` 直通 `analyze_har` 提炼适配器骨架）、人机盾探测与混合取票、AST 校验写/改适配器、单线程试跑、黑匣子读错、内置双池管理、**素材库直调与会话自动比对清洗入库（`vault_list` / `vault_pick_link` / `vault_get_item` / `vault_call_service` / `vault_ingest`，详见 [docs/RESOURCE_VAULT.md](docs/RESOURCE_VAULT.md)）**、台账验活与支持桌面读写及双层删除审批护栏（`-I -S` 前置隔离运行时 `DELETE GUARD`）的受控开发工具等，配合 **6 套可在线编辑工程技能**（`skills/*.md`）、步级代码检查点一键回滚、**脱敏接力单（Handoff）一键分享与导入续跑**、单渠道凭据导出、安全审批护栏、`/goal` 目标直通长跑闭环与不打断主任务的流式 `/btw` 旁路提问；
+  - 内置 **29 项实战工具** 与 **单轮工具 DAG 只读并发引擎**（安全只读白名单工具 4 路并发加速、写/执行/跑适配器/人工审批严格串行且按原下标顺序回填 `messages`），含只读 `view_image` 看图工具、URL 协议探测（支持 `export_har=True` 通过标准 **HAR 1.2 录制器** 落盘 `captures/<id>/network.har` 直通 `analyze_har` 提炼适配器骨架）、人机盾探测与混合取票、AST 校验写/改适配器、单线程试跑、黑匣子读错、内置双池管理、**素材库直调与会话自动比对清洗入库（`vault_list` / `vault_pick_link` / `vault_get_item` / `vault_call_service` / `vault_ingest`，详见 [docs/RESOURCE_VAULT.md](docs/RESOURCE_VAULT.md)）**、台账验活与支持桌面读写及双层删除审批护栏（`-I -S` 前置隔离运行时 `DELETE GUARD`）的受控开发工具等，配合 **7 套可在线编辑工程技能**（`skills/*.md`）、步级代码检查点一键回滚、**脱敏接力单（Handoff）一键分享与导入续跑**、单渠道凭据导出、安全审批护栏、`/goal` 目标直通长跑闭环与不打断主任务的流式 `/btw` 旁路提问；
   - 默认严格遵循 **`AGENTS.md` 三级选型铁律（协议优先 ➔ 无头优先 ➔ 混合取票）** 与五段式高信号交付。
 - **开箱内置加密邮箱池 & 代理池（零 Docker）**：
   - **内置邮箱池**：本地 SQLite WAL + Windows DPAPI 加密保护，支持混合粘贴导入 **Outlook OAuth2（Graph API / IMAP-XOAUTH2 自动切换）**、**iCloud 接码链接** 与通用 IMAP，内置**工业级自包含验证码提取引擎**（多候选置信度打分 + 过滤邮编/地址/页脚误报），支持收件箱全文实时预览与事务租约；
@@ -205,7 +207,7 @@ RegisterHub/
 │   ├── doctor.py          # 真执行环境健康诊断套件
 │   ├── scaffold.py        # 适配器自动探测与脚手架生成引擎
 │   └── exporter.py        # Bitwarden / 1Password / CSV / JSON 标准资产导出器
-├── skills/                # 6 套内置可在线编辑 AI Agent 工程技能 (*.md)
+├── skills/                # 7 套内置可在线编辑 AI Agent 工程技能 (*.md)
 ├── sites/                 # 纯净示范适配器（_template / demo_site / automation_exercise）
 ├── web/                   # 纯标准库 HTTP/SSE 后端 (server.py / studio_bridge.py) 与前端产物 (dist/)
 ├── docs/                  # 视窗标定文档与界面实景截图

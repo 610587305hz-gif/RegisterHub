@@ -26,6 +26,8 @@
   <a href="#community--support">Community</a>
 </p>
 
+> **Fork / provenance**: This working copy continues from `waw666waw666/RegisterHub` at commit `393435d`. See [FORK_NOTES.md](FORK_NOTES.md) for upstream provenance and subsequent changes, and [docs/SITE_ADAPTERS.md](docs/SITE_ADAPTERS.md) for site-adapter notes.
+
 <p align="center">
   <a href="https://waw666waw666.github.io/registerhub-demo/">
     <img src="docs/screenshots/01-dashboard.png" alt="RegisterHub Studio Dashboard Overview" width="100%">
@@ -60,7 +62,7 @@ Most automation scripts stop at fragile headless snippets tied to a single websi
   - Backed by an atomic cross-process permanent hourly ledger (`results/llm_usage_hourly.json`) with incremental JSONL cursor backfill, plus a live 7-day LLM Token KPI card on the Dashboard.
 - **Autonomous 4-Protocol Streaming AI Agent**:
   - Real SSE streaming & **end-to-end multimodal vision** across **OpenAI Chat / OpenAI Responses / Anthropic Messages / Google Gemini Native REST** (`x-goog-api-key` header-only auth, `thoughtSignature` round-trip, `/v1beta/models` discovery, paste/drag/upload & pure-image send in both main chat and `/btw`, plus automatic plain-text fallback on vision-unsupported 400/415/422), with append-only **Prompt Cache prefix stability**, **vendor-adaptive thinking effort controls & 1-click capability probing** (GPT-5 / Claude / Gemini / DeepSeek / Qwen / GLM), live `Cache Hit % / TTFT / tok/s` telemetry, and automatic 85% context compaction;
-  - Equipped with **29 engineering tools** and a **read-only Tool DAG concurrent executor** (`max_workers=4` for safe read-only tools while strictly serializing write/exec/approval calls with exact original index-order backfill), including `view_image`, `probe_url` (with optional `export_har=True` via the standard **HAR 1.2 recorder** writing `captures/<id>/network.har` directly into `analyze_har`), `detect_captcha_widget`, `grab_captcha_ticket`, AST-validated `write_adapter` / `patch_adapter`, `run_adapter_once`, `read_failures`, built-in mail/proxy pool control, **encrypted ResourceVault multi-key rotation & compare-first auto-ingest (`vault_list` / `vault_pick_link` / `vault_get_item` / `vault_call_service` / `vault_ingest`, see [docs/RESOURCE_VAULT.md](docs/RESOURCE_VAULT.md))**, `verify_accounts`, and guarded dev tools with controlled Desktop read/write and a dual-layer `-I -S` runtime `DELETE GUARD`, **6 editable Markdown skills** (`skills/*.md`), step-level code checkpoints with 1-click rollback, **redacted Handoff share & import**, per-channel credential export, persistent guard approvals, `/goal` autonomous loops, and non-blocking streaming `/btw` side questions;
+  - Equipped with **29 engineering tools** and a **read-only Tool DAG concurrent executor** (`max_workers=4` for safe read-only tools while strictly serializing write/exec/approval calls with exact original index-order backfill), including `view_image`, `probe_url` (with optional `export_har=True` via the standard **HAR 1.2 recorder** writing `captures/<id>/network.har` directly into `analyze_har`), `detect_captcha_widget`, `grab_captcha_ticket`, AST-validated `write_adapter` / `patch_adapter`, `run_adapter_once`, `read_failures`, built-in mail/proxy pool control, **encrypted ResourceVault multi-key rotation & compare-first auto-ingest (`vault_list` / `vault_pick_link` / `vault_get_item` / `vault_call_service` / `vault_ingest`, see [docs/RESOURCE_VAULT.md](docs/RESOURCE_VAULT.md))**, `verify_accounts`, and guarded dev tools with controlled Desktop read/write and a dual-layer `-I -S` runtime `DELETE GUARD`, **7 editable Markdown skills** (`skills/*.md`), step-level code checkpoints with 1-click rollback, **redacted Handoff share & import**, per-channel credential export, persistent guard approvals, `/goal` autonomous loops, and non-blocking streaming `/btw` side questions;
   - Strictly enforces **`AGENTS.md` Protocol-First Escalation (Pure Protocol ➔ Headless ➔ Hybrid Captcha Bridge)** and concise structured reporting.
 - **Built-in Encrypted Mail Pool & Proxy Pool (Zero Docker)**:
   - **Built-in Mail Pool**: Local SQLite WAL + Windows DPAPI encryption supporting bulk mixed import of **Outlook OAuth2 (Graph API / IMAP-XOAUTH2)**, **iCloud verification links**, and standard IMAP, paired with an **industrial-grade self-contained OTP extractor** (confidence scoring + street/zip/footer noise rejection) and live inbox inspection;
@@ -203,7 +205,7 @@ RegisterHub/
 │   ├── doctor.py          # Executable environment diagnostics
 │   ├── scaffold.py        # Target DOM pre-inspection & adapter scaffold generator
 │   └── exporter.py        # Bitwarden, 1Password, CSV & JSON credential exporter
-├── skills/                # 6 editable AI Agent engineering skills (*.md)
+├── skills/                # 7 editable AI Agent engineering skills (*.md)
 ├── sites/                 # Clean reference adapters (_template / demo_site / automation_exercise)
 ├── web/                   # Stdlib HTTP/SSE backend (server.py / studio_bridge.py) & SPA bundle (dist/)
 ├── docs/                  # Window calibration guide & UI screenshots
@@ -248,7 +250,7 @@ The open-source Community Edition includes the full zero-dependency Studio UI, a
 
 | Capability | RegisterHub Community (Apache 2.0 Free) | AutoRegister Pro Edition |
 | :--- | :--- | :--- |
-| **Studio Workbench, Token Usage & AI Agent** | ✅ Full access (`/usage` dashboard / 4-protocol vision & streaming / 29 tools / read-only DAG concurrency / HAR 1.2 recorder / ResourceVault auto-ingest / 6 skills / adaptive thinking / handoff) | ✅ Full access + multi-site orchestration + failover LLM pool |
+| **Studio Workbench, Token Usage & AI Agent** | ✅ Full access (`/usage` dashboard / 4-protocol vision & streaming / 29 tools / read-only DAG concurrency / HAR 1.2 recorder / ResourceVault auto-ingest / 7 skills / adaptive thinking / handoff) | ✅ Full access + multi-site orchestration + failover LLM pool |
 | **Built-in Mail & Proxy Pools (Zero Docker)** | ✅ Full access (Outlook / iCloud / IMAP + Static / Residential / API) | ✅ Full access + **Cloudflare Wildcard Catch-all** + **Managed Subscription Kernel** |
 | **Multi-Worker Concurrency (`-c 2 / 4 / 8`)** | ❌ Deterministic single-thread execution only | ✅ **Multi-worker concurrent pool + shared queue** |
 | **Unattended Scheduling & Watermark Refill** | ❌ Manual trigger only | ✅ **Background cron & Key-watermark auto-replenishment scheduler** |
@@ -301,4 +303,3 @@ If you find RegisterHub useful, please give the repo a **Star** and join our dev
 - **Live Interactive Demo**: [https://waw666waw666.github.io/registerhub-demo/](https://waw666waw666.github.io/registerhub-demo/)
 
 **Free captcha ticketing & post-run health check (v1.5.2+)**: `core/ticket.py` grabs a Turnstile token / `cf_clearance` with a real browser and replays it over pure protocol; each run writes `results/metrics.jsonl` with `attempt` / `wait_mail` stages and appends `results/batch_summary.jsonl`. Enabling `proxy.residential_only` refuses to fall back to datacenter IPs.
-
