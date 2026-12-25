@@ -119,6 +119,10 @@ class StandardRunner:
         self.success_file = self.output_dir / "accounts.txt"
         self.meta_file = self.output_dir / "accounts_meta.json"
         self.failed_file = self.output_dir / "failed.txt"
+        self._batch_child = False
+        self._forced_proxy = None
+        self.last_task_reason = ""
+        self.last_task_success = False
 
     def log(self, level: str, msg: str):
         timestamp = datetime.now().strftime("%H:%M:%S")
@@ -145,14 +149,14 @@ class StandardRunner:
             self.log("warn", f"Could not capture snapshot: {e}")
             return None
 
-    def _record_account_meta(self, email: str, api_key: str, site_name: str) -> None:
+    def _record_account_meta(self, email: str, api_key: str, site_name: str, username: str = "") -> None:
         clean_site = str(site_name or "").strip().lower()
         clean_email = str(email or "").strip().lower()
         if not clean_site or not clean_email:
             return
         now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with interprocess_file_lock(self.meta_file):
-            data: Dict[str, Any] = {"by_key": {}, "by_email": {}}
+            data: Dict[str, Any] = {"by_key": {}, "by_email": {}, "by_site": {}}
             if self.meta_file.exists():
                 try:
                     raw = json.loads(self.meta_file.read_text(encoding="utf-8"))
@@ -161,11 +165,21 @@ class StandardRunner:
                         return
                     data["by_key"] = dict(raw.get("by_key") or {}) if isinstance(raw.get("by_key"), dict) else {}
                     data["by_email"] = dict(raw.get("by_email") or {}) if isinstance(raw.get("by_email"), dict) else {}
+                    data["by_site"] = dict(raw.get("by_site") or {}) if isinstance(raw.get("by_site"), dict) else {}
                 except Exception as exc:
                     self.log("error", f"Corrupt accounts_meta.json, refusing to overwrite ({exc})")
                     return
             entry = {"site": clean_site, "created_at": now_ts}
+            if username:
+                entry["username"] = str(username).strip()
             data["by_email"][clean_email] = entry
+            site_map = data["by_site"].get(clean_site)
+            if not isinstance(site_map, dict):
+                site_map = {}
+                data["by_site"][clean_site] = site_map
+            site_map[clean_email] = {"created_at": now_ts}
+            if username:
+                site_map[clean_email]["username"] = str(username).strip()
             if api_key:
                 data["by_key"][f"{clean_email}|{api_key}"] = entry
             atomic_write_text_safe(self.meta_file, json.dumps(data, ensure_ascii=False, indent=2))
@@ -181,7 +195,10 @@ class StandardRunner:
                 f.write(line)
         eff_site = str(site_name or account.get("site") or "").strip().lower()
         if eff_site:
-            self._record_account_meta(email, api_key if extra else "", eff_site)
+            self._record_account_meta(
+                email, api_key if extra else "", eff_site,
+                str(account.get("username", "") or ""),
+            )
         self.log("success", f"Credential saved to {self.success_file}")
 
     def save_failed(
@@ -249,6 +266,10 @@ class StandardRunner:
     def _resolve_launch_proxy(self) -> Tuple[Optional[Dict[str, str]], str]:
         """Resolve Playwright proxy dict from built-in proxy pool or config (credentials masked in logs)."""
         from core.secrets import mask_proxy_url, proxy_url_to_playwright_dict
+
+        forced = getattr(self, "_forced_proxy", None)
+        if isinstance(forced, dict) and forced.get("playwright_proxy"):
+            return forced["playwright_proxy"], str(forced.get("label") or "batch-selected proxy")
 
         residential_only = bool((self.config.get("proxy") or {}).get("residential_only", self.residential_only))
         if self.proxy_mode == "builtin":
@@ -355,7 +376,14 @@ class StandardRunner:
             except Exception:
                 pass
 
-    def execute_adapter(self, adapter_cls: Type[BaseSiteAdapter], count: int = 1) -> int:
+    def execute_adapter(self, adapter_cls: Type[BaseSiteAdapter], count: int = 1,
+                        *, record_summary: bool = True) -> int:
+        batch_cfg = self.config.get("batch") if isinstance(self.config.get("batch"), dict) else {}
+        if batch_cfg.get("enabled") and not getattr(self, "_batch_child", False):
+            return self.execute_batch(adapter_cls, count)
+
+        self.last_task_success = False
+        self.last_task_reason = ""
         success_count = 0
         batch_started_ts = time.strftime("%Y-%m-%dT%H:%M:%S")
         site_name = _resolve_adapter_site_name(adapter_cls)
@@ -431,6 +459,8 @@ class StandardRunner:
                         _task_ok = bool(ok)
                         elapsed = round(time.time() - task_start, 2)
                         if ok:
+                            self.last_task_success = True
+                            self.last_task_reason = ""
                             self.log("success", f"Task [{idx}/{count}] finished successfully in {elapsed}s!")
                             self.save_success(adapter.account_data, site_name=site_name)
                             success_count += 1
@@ -440,6 +470,7 @@ class StandardRunner:
                             snap = self.capture_snapshot(page, f"task_{idx}_failed")
                             self.log("warn", f"Task [{idx}/{count}] failed after {elapsed}s.")
                             _fail_reason = "adapter returned False"
+                            self.last_task_reason = _fail_reason
                             self.save_failed("Form submission returned False", adapter.account_data, snap, site_name=site_name)
                             if not self.headless:
                                 self.log("info", "Keeping window visible for 5 seconds for review...")
@@ -450,6 +481,7 @@ class StandardRunner:
                         self.log("error", f"Task [{idx}/{count}] encountered exception after {elapsed}s: {e}")
                         acc_data = getattr(adapter, "account_data", {}) if adapter is not None else {}
                         _fail_reason = str(e)[:120]
+                        self.last_task_reason = _fail_reason
                         self.save_failed(str(e), acc_data, snap, site_name=site_name)
                         if not self.headless:
                             self.log("info", "Keeping window visible for 6 seconds before closing...")
@@ -506,15 +538,196 @@ class StandardRunner:
                 "info",
                 "RegisterHub Community & Pro -> QQ Group: 1130324020 | Discord: https://discord.gg/6PrcSSQBUr",
             )
+        if record_summary:
+            try:
+                from core.run_summary import record as _record_summary
+
+                _record_summary(
+                    getattr(self, "output_dir", "results"),
+                    site=site_name,
+                    since_ts=batch_started_ts,
+                    log=self.log,
+                )
+            except Exception:
+                pass
+        return success_count
+
+    def execute_batch(self, adapter_cls: Type[BaseSiteAdapter], count: int = 1) -> int:
+        """Resume-or-start a persistent, single-thread batch.
+
+        Each successful account advances ``success_count``.  Failed attempts
+        consume a bounded retry budget and rotate to the next proxy.  A run of
+        consecutive failures opens the batch circuit; re-running the same
+        command after cooldown resumes from the saved success count.
+        """
+        from core.batch_scheduler import (
+            NoProxyCandidate,
+            ProxyRotator,
+            batch_options,
+            load_batch_state,
+            new_batch_state,
+            save_batch_state,
+            state_path,
+        )
+
+        site_name = _resolve_adapter_site_name(adapter_cls)
+        requested = max(1, int(count or 1))
+        opts = batch_options(self.config)
+        path = state_path(self.output_dir, site_name)
+        try:
+            state = load_batch_state(path)
+        except Exception as exc:
+            self.log("error", f"批量状态文件损坏或无法读取，已拒绝覆盖：{exc}")
+            return 0
+
+        if state is not None and state.get("status") != "completed":
+            if state.get("status") == "circuit_open":
+                until = float(state.get("circuit_until") or 0.0)
+                remain = int(until - time.time())
+                if remain > 0:
+                    self.log("warn", f"批量熔断冷却中：{site_name} 剩余 {max(1, remain)} 秒；本次不启动")
+                    return 0
+            state["target_count"] = max(int(state.get("target_count") or 0), requested)
+            state["success_count"] = min(
+                int(state.get("success_count") or 0), int(state["target_count"])
+            )
+            state["attempts_total"] = int(state.get("attempts_total") or 0)
+            state["failed_attempts"] = int(state.get("failed_attempts") or 0)
+            state["consecutive_failures"] = 0
+            state["status"] = "running"
+            state["circuit_until"] = 0.0
+            self.log(
+                "info",
+                f"恢复批量任务：{site_name} 已完成 {state['success_count']}/{state['target_count']}，"
+                f"继续剩余 {state['target_count'] - state['success_count']} 个",
+            )
+        else:
+            state = new_batch_state(site_name, requested)
+            self.log("info", f"开始批量任务：{site_name} 目标 {requested} 个（单线程串行）")
+
+        goal = int(state["target_count"])
+        save_batch_state(path, state)
+        started = time.strftime("%Y-%m-%dT%H:%M:%S")
+        rotator = (
+            ProxyRotator(self.output_dir, self.config)
+            if self.proxy_mode == "builtin" and not self.cdp_endpoint
+            else None
+        )
+        needed = max(0, goal - int(state["success_count"]))
+        attempt_budget = max(1, needed) * (1 + int(opts["retry_limit"]))
+        attempts_this_run = 0
+        gained = 0
+
+        try:
+            while int(state["success_count"]) < goal:
+                if int(state["consecutive_failures"]) >= int(opts["max_consecutive_failures"]):
+                    state["status"] = "circuit_open"
+                    state["circuit_until"] = time.time() + float(opts["circuit_cooldown_s"])
+                    self.log(
+                        "warn",
+                        f"批量熔断：{site_name} 连续失败 {state['consecutive_failures']} 次，"
+                        f"冷却 {opts['circuit_cooldown_s']} 秒后重跑可继续",
+                    )
+                    break
+                if attempts_this_run >= attempt_budget:
+                    state["status"] = "paused"
+                    self.log("warn", f"批量预算耗尽：{site_name} 本轮尝试 {attempts_this_run} 次，重跑可继续")
+                    break
+
+                proxy_info = None
+                if rotator is not None:
+                    try:
+                        proxy_info = rotator.acquire()
+                    except NoProxyCandidate as exc:
+                        state["status"] = "proxy_wait"
+                        state["last_error"] = str(exc)[:240]
+                        self.log("warn", f"批量暂停（代理）：{exc}")
+                        break
+
+                self._forced_proxy = proxy_info
+                self._batch_child = True
+                try:
+                    got = self.execute_adapter(adapter_cls, count=1, record_summary=False)
+                    reason = str(getattr(self, "last_task_reason", "") or "")
+                except Exception as exc:
+                    got = 0
+                    reason = f"{type(exc).__name__}: {exc}"[:120]
+                finally:
+                    self._batch_child = False
+                    self._forced_proxy = None
+
+                attempts_this_run += 1
+                state["attempts_total"] = int(state.get("attempts_total") or 0) + 1
+                if got:
+                    gained += 1
+                    state["success_count"] = int(state.get("success_count") or 0) + 1
+                    state["consecutive_failures"] = 0
+                    state["last_error"] = ""
+                    if rotator is not None and proxy_info is not None:
+                        rotator.report(proxy_info["id"], ok=True)
+                    self.log(
+                        "info",
+                        f"批量进度：{state['success_count']}/{goal}（本次运行 +{gained}）",
+                    )
+                else:
+                    state["failed_attempts"] = int(state.get("failed_attempts") or 0) + 1
+                    state["consecutive_failures"] = int(state.get("consecutive_failures") or 0) + 1
+                    state["last_error"] = (reason or "attempt failed")[:240]
+                    if rotator is not None and proxy_info is not None:
+                        rotator.report(proxy_info["id"], ok=False, error=state["last_error"])
+                    self.log(
+                        "warn",
+                        f"批量进度：{state['success_count']}/{goal}，"
+                        f"连续失败 {state['consecutive_failures']} 次，已切换资源",
+                    )
+
+                if int(state["success_count"]) >= goal:
+                    state["status"] = "completed"
+                    state["circuit_until"] = 0.0
+                    save_batch_state(path, state)
+                    self.log("success", f"批量完成：{site_name} {state['success_count']}/{goal}")
+                    break
+                if int(state["consecutive_failures"]) >= int(opts["max_consecutive_failures"]):
+                    state["status"] = "circuit_open"
+                    state["circuit_until"] = time.time() + float(opts["circuit_cooldown_s"])
+                    save_batch_state(path, state)
+                    self.log(
+                        "warn",
+                        f"批量熔断：{site_name} 连续失败 {state['consecutive_failures']} 次，"
+                        f"冷却 {opts['circuit_cooldown_s']} 秒后重跑可继续",
+                    )
+                    break
+
+                save_batch_state(path, state)
+                if attempts_this_run < attempt_budget:
+                    try:
+                        delay_s = max(
+                            0.0,
+                            min(120.0, float((self.config.get("defaults") or {}).get("delay_between_s") or 0.0)),
+                        )
+                    except (TypeError, ValueError):
+                        delay_s = 0.0
+                    if delay_s > 0:
+                        self.log("info", f"批量间隔：等待 {delay_s:.1f}s 后继续下一个账号")
+                        time.sleep(delay_s)
+        finally:
+            save_batch_state(path, state)
+
+        if state.get("status") != "completed":
+            self.log(
+                "info",
+                f"批量未完成：{site_name} {state.get('success_count', 0)}/{goal}，"
+                f"状态={state.get('status')}；修复资源后重跑同一命令会从断点继续",
+            )
         try:
             from core.run_summary import record as _record_summary
 
             _record_summary(
                 getattr(self, "output_dir", "results"),
                 site=site_name,
-                since_ts=batch_started_ts,
+                since_ts=started,
                 log=self.log,
             )
         except Exception:
             pass
-        return success_count
+        return gained
