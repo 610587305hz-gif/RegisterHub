@@ -6,17 +6,29 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 上游项目 | [waw666waw666/RegisterHub](https://github.com/waw666waw666/RegisterHub) |
+| 本 fork | [610587305hz-gif/RegisterHub](https://github.com/610587305hz-gif/RegisterHub) |
+| Fork 自（上游） | [waw666waw666/RegisterHub](https://github.com/waw666waw666/RegisterHub) |
+| GitHub 关系 | `fork: true`，parent = `waw666waw666/RegisterHub`（GitHub Fork 功能创建） |
 | 基线提交 | `393435d5358108ea9e00332608e2dd9a54200a19` (`Update Discord invite link`) |
 | 基线日期 | 2026-12-23 00:11:27 +08:00 |
 | 许可 | Apache License 2.0（保留原 [LICENSE](LICENSE)） |
 | 本分支 | `main` |
 
-本工作副本从上述基线继续开发。同步时 GitHub API 对 `waw666waw666/RegisterHub` 的报告是 `fork: false`，即它不是用 GitHub Fork 按钮创建的派生仓库；这里的 “fork / 上游” 指**代码历史与上游基线**。如果把该仓库 Fork 到其他账号，GitHub 会自动显示 “forked from waw666waw666/RegisterHub”。
+本仓库是通过 GitHub Fork 功能创建的派生仓库，fork 自 `waw666waw666/RegisterHub`，并从 `393435d` 基线继续开发。
 
 ## 基线之后的改动
 
 以下按主题分组，完整逐提交记录以 `git log 393435d..HEAD` 为准。
+
+| 提交 | 内容 |
+| --- | --- |
+| `5073606` | 单线程批量调度、重试/熔断/续跑与代理轮换 |
+| `c05ba9a` | 多站点 `by_site` 归属、Outlook Junk 与临时邮箱读取修复 |
+| `ab0fc3c` | Sichang 注册适配器 |
+| `399f137` | Tensor.art magic-link 注册适配器 |
+| `07cfaf1` | EchoPai 注册 + 邮箱验证 + `eps_live_` API key 流程 |
+| `5d8234d` | Fork 来源、站点说明与 Tensor.art 工程技能 |
+| `a0c98ec` | `.gitignore` 排除本地工具与 macOS 文件 |
 
 ### 1. 单线程批量调度与代理轮换
 
