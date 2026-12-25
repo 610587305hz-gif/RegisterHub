@@ -219,17 +219,18 @@ _UNSAFE_REL_CHARS = set("<>|*?\"\x00")
 def _load_accounts_meta(srv: Any) -> Dict[str, Dict[str, Dict[str, str]]]:
     meta_path = Path(srv.ACCOUNTS_FILE).with_name("accounts_meta.json")
     if not meta_path.is_file():
-        return {"by_key": {}, "by_email": {}}
+        return {"by_key": {}, "by_email": {}, "by_site": {}}
     try:
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             return {
                 "by_key": raw.get("by_key") if isinstance(raw.get("by_key"), dict) else {},
                 "by_email": raw.get("by_email") if isinstance(raw.get("by_email"), dict) else {},
+                "by_site": raw.get("by_site") if isinstance(raw.get("by_site"), dict) else {},
             }
     except Exception:
         pass
-    return {"by_key": {}, "by_email": {}}
+    return {"by_key": {}, "by_email": {}, "by_site": {}}
 
 
 def _decode_jwt_claims_unverified(token: str) -> Dict[str, Any]:
@@ -319,9 +320,15 @@ def _infer_project_and_time(
 
     # 1. Authoritative sidecar metadata recorded by StandardRunner.save_success
     if meta_map:
+        from core.exporter import resolve_site_meta
+
         by_key = meta_map.get("by_key") or {}
         by_email = meta_map.get("by_email") or {}
-        rec = (by_key.get(f"{email_low}|{api_key}") if api_key else None) or by_email.get(email_low)
+        rec = (
+            (by_key.get(f"{email_low}|{api_key}") if api_key else None)
+            or resolve_site_meta(meta_map, email_low, str(acc.get("username") or "").strip())
+            or by_email.get(email_low)
+        )
         if isinstance(rec, dict) and rec.get("site"):
             site = _canonicalize_site_name(str(rec.get("site") or ""), adapter_names)
             ts = _format_ts_value(rec.get("created_at")) or created_at

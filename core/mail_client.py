@@ -22,6 +22,7 @@ Provider capability matrix (verified live):
     guerrillamail     200     200     sid_token    guerrillamailblock.com
     tempmail.io       200     200     Bearer       bwmyga.com
 """
+import os
 import re
 import functools
 import time
@@ -156,14 +157,22 @@ class _TempMailIoBackend:
         r.raise_for_status()
         payload = r.json()
         # Response shape has varied: a bare list, or {"domains": [{"name": ...}]}.
+        domain_names: List[str] = []
         if isinstance(payload, dict):
             domains = payload.get("domains") or []
-            domain = domains[0]["name"] if domains else None
         elif isinstance(payload, list):
-            first = payload[0] if payload else None
-            domain = first["name"] if isinstance(first, dict) else first
+            domains = payload
         else:
-            domain = None
+            domains = []
+        for item in domains:
+            name = item.get("name") if isinstance(item, dict) else item
+            if isinstance(name, str) and name.strip():
+                domain_names.append(name.strip())
+        preferred = os.environ.get("REGISTERHUB_TEMPMAIL_DOMAIN", "").strip().lower()
+        domain = next(
+            (name for name in domain_names if name.lower() == preferred),
+            domain_names[0] if domain_names else None,
+        )
         if not domain:
             raise MailboxError("tempmail.io returned no available domains")
 
@@ -197,7 +206,8 @@ class _TempMailIoBackend:
             out.append({
                 "id": m.get("id"),
                 "subject": m.get("subject", ""),
-                "body": m.get("body_text") or m.get("body_html") or "",
+                # 纯文本部分可能只有提示语，实际验证链接位于 HTML 的 href。
+                "body": "\n".join(filter(None, (m.get("body_text"), m.get("body_html")))),
             })
         return out
 
@@ -239,38 +249,20 @@ class _GuerrillaMailBackend:
         return self._address
 
     def messages(self) -> List[Dict[str, Any]]:
-        # Guerrilla Mail serves a welcome message on first access. It occupies
-        # the first slot, so reading only seq=0 would permanently miss the real
-        # verification mail that arrives behind it. Walk forward until the
-        # provider stops returning entries.
-        out: List[Dict[str, Any]] = []
-        seq = 0
-        seen_ids = set()
-        while seq < 25:  # hard ceiling; inboxes here hold a handful of messages
-            r = requests.get(
-                f"{self.base}?f=check_email&seq={seq}&sid_token={self._sid}",
-                proxies=self.proxies, timeout=self.timeout,
-            )
-            r.raise_for_status()
-            batch = r.json().get("list") or []
-            if not batch:
-                break
-            advanced = False
-            for m in batch:
-                mid = m.get("mail_id")
-                if mid in seen_ids:
-                    continue
-                seen_ids.add(mid)
-                advanced = True
-                out.append({
-                    "id": mid,
-                    "subject": m.get("mail_subject", ""),
-                    "body": m.get("mail_excerpt", ""),
-                })
-            if not advanced:
-                break
-            seq += len(batch)
-        return out
+        # 续跑需要当前完整列表，增量 check_email 可能不再返回已读邮件。
+        r = requests.get(
+            self.base, params={"f": "get_email_list", "offset": 0, "sid_token": self._sid},
+            proxies=self.proxies, timeout=self.timeout,
+        )
+        r.raise_for_status()
+        payload = r.json()
+        if payload.get("email") and payload["email"] != self._address:
+            raise MailboxError("临时邮箱会话地址已变化")
+        # 摘要可能截断验证链接，交由 read_message 获取原文。
+        return [
+            {"id": m["mail_id"], "subject": m.get("mail_subject", "")}
+            for m in payload.get("list") or [] if m.get("mail_id") is not None
+        ]
 
     def body(self, message_id: Any) -> str:
         r = requests.get(
@@ -279,9 +271,124 @@ class _GuerrillaMailBackend:
         )
         r.raise_for_status()
         j = r.json()
-        # Guerrilla returns raw RFC822 in mail_body; strip tags for matching.
+        # 保留按钮链接，避免纯文本提取删除唯一的验证地址。
         raw = "\n".join(filter(None, [j.get("mail_subject", ""), j.get("mail_body", "")]))
-        return re.sub(r"<[^>]+>", " ", raw)
+        hrefs = re.findall(r"""(?i)href\s*=\s*["'](https?://[^"']+)["']""", raw)
+        return "\n".join([re.sub(r"<[^>]+>", " ", raw), *hrefs])
+
+
+class _MydisposableBackend:
+    """Keyless, receive-only inboxes from mydisposable.email."""
+
+    name = "mydisposable"
+    base = "https://mydisposable.email"
+
+    def __init__(self, proxies: Optional[Dict[str, str]], timeout: int):
+        self.proxies = proxies
+        self.timeout = timeout
+        self._address: Optional[str] = None
+        # Kept for DisposableMailClient.mailbox_session/resume_mailbox.
+        self._token = ""
+
+    def create(self) -> str:
+        response = requests.get(
+            self.base + "/api/v1/domains",
+            proxies=self.proxies, timeout=self.timeout,
+        )
+        response.raise_for_status()
+        domains = [
+            str(name).strip()
+            for name in (response.json().get("domains") or [])
+            if isinstance(name, str) and "@" not in name and "." in name
+        ]
+        if not domains:
+            raise MailboxError("mydisposable returned no available domains")
+        preferred = os.environ.get("REGISTERHUB_MYDISPOSABLE_DOMAIN", "").strip().lower()
+        domain = next((name for name in domains if name.lower() == preferred), domains[0])
+        self._address = f"sichang{_random_local_part(10)}@{domain}"
+        return self._address
+
+    def messages(self) -> List[Dict[str, Any]]:
+        response = requests.get(
+            self.base + "/api/v1/inbox",
+            params={"address": self._address},
+            proxies=self.proxies, timeout=self.timeout,
+        )
+        response.raise_for_status()
+        return [
+            {"id": message.get("id"), "subject": message.get("subject", "")}
+            for message in (response.json().get("messages") or [])
+            if message.get("id") is not None
+        ]
+
+    def body(self, message_id: Any) -> str:
+        response = requests.get(
+            self.base + "/api/v1/inbox/message",
+            params={"address": self._address, "id": message_id},
+            proxies=self.proxies, timeout=self.timeout,
+        )
+        response.raise_for_status()
+        message = response.json().get("message") or {}
+        return "\n".join(filter(None, [
+            message.get("subject", ""), message.get("text", ""), message.get("html", ""),
+        ]))
+
+
+class _MaildropBackend:
+    """Public Maildrop inboxes read through their GraphQL API."""
+
+    name = "maildrop"
+    endpoint = "https://api.maildrop.cc/graphql"
+
+    def __init__(self, proxies: Optional[Dict[str, str]], timeout: int):
+        self.proxies = proxies
+        self.timeout = timeout
+        self._name: Optional[str] = None
+        self._address: Optional[str] = None
+        self._token = ""
+
+    def create(self) -> str:
+        self._name = "sichang" + _random_local_part(10)
+        self._address = self._name + "@maildrop.cc"
+        return self._address
+
+    def _graphql(self, query: str, variables: Dict[str, Any]) -> Dict[str, Any]:
+        response = requests.post(
+            self.endpoint,
+            json={"query": query, "variables": variables},
+            proxies=self.proxies, timeout=self.timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("errors"):
+            raise MailboxError("Maildrop GraphQL query failed")
+        return payload.get("data") or {}
+
+    def _mailbox(self) -> str:
+        return self._name or (self._address or "").split("@", 1)[0]
+
+    def messages(self) -> List[Dict[str, Any]]:
+        data = self._graphql(
+            "query Inbox($mailbox: String!) { "
+            "inbox(mailbox: $mailbox) { id subject date headerfrom } }",
+            {"mailbox": self._mailbox()},
+        )
+        return [
+            {"id": item.get("id"), "subject": item.get("subject", "")}
+            for item in (data.get("inbox") or [])
+            if item.get("id") is not None
+        ]
+
+    def body(self, message_id: Any) -> str:
+        data = self._graphql(
+            "query Message($mailbox: String!, $id: String!) { "
+            "message(mailbox: $mailbox, id: $id) { subject data html } }",
+            {"mailbox": self._mailbox(), "id": message_id},
+        )
+        message = data.get("message") or {}
+        return "\n".join(filter(None, [
+            message.get("subject", ""), message.get("data", ""), message.get("html", ""),
+        ]))
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +399,11 @@ _BACKENDS: Tuple[Callable[..., Any], ...] = (
     _MailTmBackend,
     _TempMailIoBackend,
     _GuerrillaMailBackend,
+)
+
+_EXTRA_BACKENDS: Tuple[Callable[..., Any], ...] = (
+    _MydisposableBackend,
+    _MaildropBackend,
 )
 
 
@@ -334,8 +446,9 @@ class DisposableMailClient:
         self.provider: Optional[str] = None
         self._backend = None
         self._attempts: List[str] = []
+        self.last_read_error: Optional[str] = None
 
-        registry = {b.name: b for b in _BACKENDS}
+        registry = {b.name: b for b in (*_BACKENDS, *_EXTRA_BACKENDS)}
         names = providers if providers else [b.name for b in _BACKENDS]
         self._order = [registry[n] for n in names if n in registry]
         if not self._order:
@@ -382,24 +495,59 @@ class DisposableMailClient:
 
     # -- reading -----------------------------------------------------------
 
+    def mailbox_session(self) -> Dict[str, str]:
+        """仅供加密保存待验证任务使用。返回值含敏感信息，禁止记录日志。"""
+        if not self.active_address or not self._backend:
+            raise MailboxError("未建立临时邮箱会话")
+        credential = (self._backend._sid if self.provider == "guerrillamail"
+                      else self._backend._token)
+        return {"address": self.active_address, "provider": self.provider, "credential": credential or ""}
+
+    def resume_mailbox(self, session: Dict[str, str]) -> str:
+        """恢复已有收件会话，禁止重新申请地址或切换服务商。"""
+        name, address = session["provider"], session["address"]
+        registry = {b.name: b for b in (*_BACKENDS, *_EXTRA_BACKENDS)}
+        backend_cls = registry.get(name)
+        if not backend_cls or not address or "@" not in address:
+            raise MailboxError("临时邮箱会话无效")
+        backend = backend_cls(self.proxies, self.timeout)
+        backend._address = address
+        if name == "guerrillamail":
+            backend._sid = session["credential"]
+        else:
+            backend._token = session["credential"]
+        self._backend, self.provider, self.active_address = backend, name, address
+        return address
+
+    def _read_error(self, exc: Exception) -> None:
+        # 只暴露错误类型和状态码，URL 可能包含邮箱地址或会话凭据。
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        self.last_read_error = f"HTTP {status}" if status else type(exc).__name__
+
     def check_messages(self) -> List[Dict[str, Any]]:
         """Return the current inbox as a list of {id, subject, body?} dicts."""
+        self.last_read_error = None
         if not self._backend:
+            self.last_read_error = "NoMailbox"
             return []
         try:
             return self._backend.messages()
-        except Exception:
+        except Exception as exc:
             # A transient read error must not abort an in-flight poll loop;
             # the caller retries on the next tick.
+            self._read_error(exc)
             return []
 
     def read_message(self, message_id: Any) -> str:
         """Return the flattened text body of one message."""
+        self.last_read_error = None
         if not self._backend:
+            self.last_read_error = "NoMailbox"
             return ""
         try:
             return self._backend.body(message_id)
-        except Exception:
+        except Exception as exc:
+            self._read_error(exc)
             return ""
 
     # -- polling -----------------------------------------------------------

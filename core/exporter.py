@@ -27,20 +27,40 @@ _GENERIC_LEDGER_DIRS = frozenset({"results", "result", "data", "output", "output
 _SITE_CONTAINER_DIRS = frozenset({"results", "sites", "output", "outputs", "data"})
 
 
-def _load_sidecar_accounts_meta(filepath: Path) -> Dict[str, Dict[str, Dict[str, str]]]:
+def _load_sidecar_accounts_meta(filepath: Path) -> Dict[str, Any]:
     meta_path = filepath.with_name("accounts_meta.json")
     if not meta_path.is_file():
-        return {"by_key": {}, "by_email": {}}
+        return {"by_key": {}, "by_email": {}, "by_site": {}}
     try:
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             return {
                 "by_key": raw.get("by_key") if isinstance(raw.get("by_key"), dict) else {},
                 "by_email": raw.get("by_email") if isinstance(raw.get("by_email"), dict) else {},
+                "by_site": raw.get("by_site") if isinstance(raw.get("by_site"), dict) else {},
             }
     except Exception:
         pass
-    return {"by_key": {}, "by_email": {}}
+    return {"by_key": {}, "by_email": {}, "by_site": {}}
+
+
+def resolve_site_meta(meta_map: Dict[str, Any], email_low: str, username: str) -> Dict[str, Any] | None:
+    """Pick the correct per-site record when an email was reused across sites."""
+    by_site = meta_map.get("by_site") if isinstance(meta_map, dict) else None
+    if not isinstance(by_site, dict) or not username:
+        return None
+    matches: List[Dict[str, Any]] = []
+    for site, bucket in by_site.items():
+        if not isinstance(bucket, dict):
+            continue
+        rec = bucket.get(email_low)
+        if isinstance(rec, dict) and str(rec.get("username") or "").strip() == username:
+            matches.append({
+                "site": str(site),
+                "created_at": str(rec.get("created_at") or ""),
+                "username": username,
+            })
+    return matches[0] if len(matches) == 1 else None
 
 
 def _infer_site_from_ledger_path(filepath: Path) -> str:
@@ -88,7 +108,11 @@ def parse_accounts_file(filepath: Path) -> List[Dict[str, str]]:
             if not api_key and pwd.startswith(("sk-", "gsk_", "rk_", "api_")):
                 api_key = pwd
             email_low = email.lower()
-            meta_rec = (by_key.get(f"{email_low}|{api_key}") if api_key else None) or by_email.get(email_low)
+            meta_rec = (
+                (by_key.get(f"{email_low}|{api_key}") if api_key else None)
+                or resolve_site_meta(meta_map, email_low, user)
+                or by_email.get(email_low)
+            )
             site = ""
             created_at = ""
             if isinstance(meta_rec, dict):

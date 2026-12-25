@@ -2050,7 +2050,8 @@ class BuiltinMailStore:
             })
         return out
 
-    def _imap_open(self, host: str, port: int, email: str, *, password: str = "", access_token: str = "") -> tuple[imaplib.IMAP4_SSL, int]:
+    def _imap_open(self, host: str, port: int, email: str, *, password: str = "",
+                   access_token: str = "", folder: str = "INBOX") -> tuple[imaplib.IMAP4_SSL, int]:
         client = imaplib.IMAP4_SSL(host, int(port or 993), timeout=15)
         try:
             if access_token:
@@ -2058,9 +2059,9 @@ class BuiltinMailStore:
                 client.authenticate("XOAUTH2", lambda _challenge: auth_str)
             else:
                 client.login(email, password)
-            typ, sel_data = client.select("INBOX", readonly=True)
+            typ, sel_data = client.select(folder, readonly=True)
             if typ != "OK":
-                raise RuntimeError("IMAP 无法打开 INBOX")
+                raise RuntimeError(f"IMAP 无法打开 {folder}")
             exists = 0
             if sel_data and sel_data[0]:
                 try:
@@ -2084,8 +2085,11 @@ class BuiltinMailStore:
         password: str = "",
         access_token: str = "",
         top: int = 10,
+        folder: str = "INBOX",
     ) -> list[dict[str, Any]]:
-        opened = self._imap_open(host, port, email, password=password, access_token=access_token)
+        opened = self._imap_open(
+            host, port, email, password=password, access_token=access_token, folder=folder,
+        )
         # 兼容单测 monkeypatch _imap_open 直接返回 client 的写法
         if isinstance(opened, tuple):
             client, exists = opened
@@ -2318,6 +2322,19 @@ class BuiltinMailStore:
             except imaplib.IMAP4.error:
                 tok = self._ensure_outlook_access_token(em, "imap_xoauth2", force_refresh=True)
                 msgs = self._imap_fetch_messages("outlook.office365.com", 993, em, access_token=tok, top=top)
+            # Outlook commonly files verification mail in Junk. Read both
+            # folders so a Junk-folder message is not silently missed.
+            try:
+                junk = self._imap_fetch_messages(
+                    "outlook.office365.com", 993, em, access_token=tok, top=top, folder="Junk",
+                )
+                seen_ids = {str(m.get("id")) for m in msgs if m.get("id")}
+                msgs.extend(m for m in junk if str(m.get("id")) not in seen_ids)
+                msgs.sort(key=lambda m: _coerce_timestamp(m.get("receivedAt")), reverse=True)
+            except Exception:
+                # Junk is an enhancement; INBOX results remain usable if it is
+                # unavailable or the account uses a localized folder name.
+                pass
         elif protocol == "imap_plain":
             pwd = unprotect_secret(str(row["password_enc"] or ""))
             msgs = self._imap_fetch_messages(
