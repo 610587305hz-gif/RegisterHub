@@ -36,3 +36,6 @@ env/
 venv/
 .vscode/
 .idea/
+.DS_Store
+.tools/
+outlook-auto-register/
